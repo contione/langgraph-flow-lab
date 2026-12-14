@@ -1,0 +1,49 @@
+name: ticket-triage-and-approval
+version: "1.0"
+description: "示例动态业务流程：工单分类 -> 风险路由 -> 自动处理或人工审批 -> 汇总回复"
+
+entry: classify
+
+nodes:
+  classify:
+    type: llm
+    model: deepseek:deepseek-v4-flash
+    prompt: |
+      分析以下用户工单，返回分类与风险等级：
+      工单内容：{{ inputs.ticket }}
+    output_schema:
+      category: string
+      risk_level: "low | high"
+      summary: string
+
+  route_by_risk:
+    type: router
+    cases:
+      - when: "vars.classify.risk_level == 'high'"
+        target: manager_approval
+    default: auto_resolve
+
+  manager_approval:
+    type: human_approval
+    message: "检测到高风险工单：{{ vars.classify.summary }}，是否批准继续处理？"
+    on_approve: auto_resolve
+    on_reject: reject_reply
+
+  auto_resolve:
+    type: agent
+    model: deepseek:deepseek-v4-flash
+    instructions: "根据工单摘要生成详细处理方案。"
+    prompt: "请处理工单：{{ inputs.ticket }}（摘要：{{ vars.classify.summary }}）"
+
+  reject_reply:
+    type: llm
+    model: deepseek:deepseek-v4-flash
+    prompt: "礼貌告知用户，其高风险申请未获审批通过：{{ vars.classify.summary }}"
+
+edges:
+  - from: classify
+    to: route_by_risk
+  - from: auto_resolve
+    to: END
+  - from: reject_reply
+    to: END
